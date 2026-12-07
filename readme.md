@@ -126,7 +126,9 @@ once the audit log looks right.
    It reaches the container through `mediaserver/.env.tpl` in homelab-docker,
    and `op run` refuses to start the whole mediaserver stack while the
    reference is missing. The arr keys reuse `docker/recyclarr`.
-4. Set `DISCORD_CHANNEL_ID` and `DISCORD_OWNER_ID` on the `arr-tools` service
+4. The container runs as uid 1000 on a read-only root filesystem; only
+   `/data` is writable, so `chown -R 1000:1000` the host directory behind it.
+5. Set `DISCORD_CHANNEL_ID` and `DISCORD_OWNER_ID` on the `arr-tools` service
    (Discord Developer Mode → right-click → Copy ID).
 
 To run one cycle by hand, without Discord, logging what it finds (note that it
