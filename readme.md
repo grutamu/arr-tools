@@ -20,7 +20,7 @@ tag; Renovate opens the bump PR there, and merging it deploys.
 Clears Sonarr/Radarr downloads that finished but are stuck waiting for a
 manual import. What it can't settle on its own it posts to Discord with
 buttons, and acts on your click. Every 30 minutes it reads the queues of
-`sonarr`, `radarr` and `radarr-4k`.
+`sonarr`, `sonarr-anime`, `radarr` and `radarr-4k`.
 
 ```
 queue (importBlocked / importPending + warning)
