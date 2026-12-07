@@ -1,7 +1,11 @@
 import unittest
 
-from triage import (Download, Instance, decide_by_rule, split_message,
-                    stuck_downloads, validate_llm_decision)
+import tempfile
+from pathlib import Path
+
+from triage import (Decision, Download, Instance, Store, available_actions,
+                    decide_by_rule, files_as_parsed, files_for_pick, make_item,
+                    stuck_downloads, suggestion_still_valid, validate_llm_decision)
 
 SONARR = Instance("sonarr", "sonarr", "http://sonarr:8989", "key")
 RADARR = Instance("radarr", "radarr", "http://radarr:7878", "key")
@@ -17,7 +21,7 @@ def queue_record(**overrides) -> dict:
     record = {
         "downloadId": "abc", "title": "Jaehon.hwanghu.S01E04.1080p.DSNP.WEB-DL",
         "status": "completed", "trackedDownloadState": "importBlocked",
-        "trackedDownloadStatus": "warning", "seriesId": 575, "episodeId": 42732,
+        "trackedDownloadStatus": "warning", "id": 1, "seriesId": 575, "episodeId": 42732,
         "seasonNumber": 1, "statusMessages": [{"title": "x", "messages": [BY_ID]}],
     }
     return record | overrides
@@ -136,10 +140,17 @@ class LlmGateTest(unittest.TestCase):
         self.assertEqual(decision.action, "import")
         self.assertEqual(decision.files[0]["episodeIds"], [42732])
 
-    def test_flags_low_confidence(self):
+    def test_low_confidence_becomes_suggestion_not_import(self):
         decision = self.validate(self.answer(confidence=0.6))
         self.assertEqual(decision.action, "flag")
         self.assertIn("below", decision.reason)
+        self.assertEqual(decision.files, [])
+        self.assertEqual(decision.suggestion[0]["episodeIds"], [42732])
+
+    def test_invalid_answer_offers_no_suggestion_even_when_confident(self):
+        files = [{"path": "/etc/passwd", "episode_ids": [42732]}]
+        decision = self.validate(self.answer(files=files, confidence=0.99))
+        self.assertEqual(decision.suggestion, [])
 
     def test_flags_invented_path(self):
         files = [{"path": "/etc/passwd", "episode_ids": [42732]}]
@@ -168,11 +179,81 @@ class LlmGateTest(unittest.TestCase):
         self.assertEqual(decision.reason, "looks like a different show")
 
 
-class SplitMessageTest(unittest.TestCase):
-    def test_splits_on_lines_under_limit(self):
-        chunks = split_message("\n".join(["x" * 30] * 10), limit=100)
-        self.assertTrue(all(len(c) <= 100 for c in chunks))
-        self.assertEqual("\n".join(chunks).count("x"), 300)
+def flagged_item(decision=None, download_=None, options=EPISODES, candidates=1):
+    decision = decision or Decision("flag", "LLM unsure", "llm", confidence=0.5)
+    return make_item(download_ or download(), decision, options, candidates)
+
+
+class ButtonsTest(unittest.TestCase):
+    def test_not_upgrade_gets_remove_import_anyway_ignore(self):
+        item = flagged_item(download_=download(messages=[NOT_UPGRADE]))
+        self.assertEqual(available_actions(item),
+                         ["remove", "remove_blocklist", "import_anyway", "ignore"])
+
+    def test_unsure_item_gets_hint_picker_and_no_suggestion_button(self):
+        self.assertEqual(available_actions(flagged_item()),
+                         ["hint", "remove_blocklist", "ignore", "pick"])
+
+    def test_suggestion_adds_import_as_suggested_first(self):
+        decision = Decision("flag", "low confidence", "llm", confidence=0.6,
+                            suggestion=[{"path": candidate()["path"]}])
+        self.assertEqual(available_actions(flagged_item(decision))[0], "import_suggestion")
+
+    def test_no_picker_for_multiple_files(self):
+        self.assertNotIn("pick", available_actions(flagged_item(candidates=2)))
+
+    def test_no_hint_without_a_linked_series(self):
+        item = flagged_item(download_=download(media_id=None))
+        self.assertNotIn("hint", available_actions(item))
+
+    def test_closed_item_has_no_buttons(self):
+        item = flagged_item() | {"status": "ignored"}
+        self.assertEqual(available_actions(item), [])
+
+    def test_ref_is_stable_and_short(self):
+        self.assertEqual(flagged_item()["ref"], flagged_item()["ref"])
+        self.assertEqual(len(flagged_item()["ref"]), 12)
+
+
+class ActionHelpersTest(unittest.TestCase):
+    def test_import_anyway_uses_parsed_episodes(self):
+        [f] = files_as_parsed(download(), [candidate()])
+        self.assertEqual(f["episodeIds"], [42732])
+
+    def test_import_anyway_refuses_unparsed_file(self):
+        with self.assertRaises(ValueError):
+            files_as_parsed(download(), [candidate(episodes=[])])
+
+    def test_pick_imports_chosen_offered_episode(self):
+        [f] = files_for_pick(flagged_item(), download(), [candidate()], 42733)
+        self.assertEqual(f["episodeIds"], [42733])
+
+    def test_pick_refuses_episode_not_offered(self):
+        with self.assertRaises(ValueError):
+            files_for_pick(flagged_item(), download(), [candidate()], 99999)
+
+    def test_suggestion_invalid_once_file_is_gone(self):
+        decision = Decision("flag", "x", "llm", suggestion=[{"path": "/gone.mkv"}])
+        self.assertFalse(suggestion_still_valid(flagged_item(decision), [candidate()]))
+
+
+class StoreTest(unittest.TestCase):
+    def test_resets_state_from_older_layout(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "state.json"
+            path.write_text('{"sonarr:abc": "act:flag:123"}')
+            store = Store(path)
+            self.assertEqual(store.data["seen"], {})
+            self.assertEqual(store.data["items"], {})
+
+    def test_update_item_persists(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "state.json"
+            store = Store(path)
+            item = flagged_item()
+            store.data["items"][item["ref"]] = item
+            store.update_item(item["ref"], status="done")
+            self.assertEqual(Store(path).item(item["ref"])["status"], "done")
 
 
 if __name__ == "__main__":

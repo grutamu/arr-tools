@@ -1,8 +1,9 @@
 # arr-triage
 
 Clears Sonarr/Radarr downloads that finished but are stuck waiting for a
-manual import, and posts to Discord what it did and what still needs a human.
-Every 30 minutes it reads the queues of `sonarr`, `radarr` and `radarr-4k`.
+manual import. What it can't settle on its own it posts to Discord with
+buttons, and acts on your click. Every 30 minutes it reads the queues of
+`sonarr`, `radarr` and `radarr-4k`.
 
 ```
 queue (importBlocked / importPending + warning)
@@ -15,9 +16,11 @@ import = POST /api/v3/command {"name": "ManualImport"}, so history, renaming and
 ```
 
 ```
-triage.py        the whole worker, stdlib only
+triage.py        deciding, importing, state; no Discord code, stdlib only
+bot.py           Discord bot: the 30-minute timer, posts, buttons
 test_triage.py   python3 -m unittest test_triage   (from this directory)
-.env.tpl         arr keys (shared with recyclarr) + the Discord webhook
+requirements.txt discord.py, pinned
+.env.tpl         arr keys (shared with recyclarr) + the bot token
 ```
 
 ## What gets decided how
@@ -41,6 +44,42 @@ of these hold:
 
 The LLM never chooses the series or movie; that always comes from the grab.
 
+Confidence only decides whether an import happens **automatically**. An
+answer that passes every other check but is under 0.85 is posted with an
+**Import as suggested** button instead.
+
+## Discord buttons
+
+Each flagged download gets its own message. Only clicks from
+`DISCORD_OWNER_ID` count; anyone else gets a private refusal.
+
+| Flag | Buttons |
+|---|---|
+| Not an upgrade | Remove · Remove + blocklist · Import anyway · Ignore |
+| Anything else | Import as suggested (when the LLM had one) · Give the model a hint · Remove + blocklist · Ignore · episode picker (one-file Sonarr downloads) |
+
+- **Remove** deletes the download from the client and the queue. **+ blocklist**
+  also blocklists the release, which lets the arr search for another.
+- **Import anyway** imports every file as the arr parsed it, overriding the
+  not-an-upgrade rejection. It replaces your existing file.
+- **Give the model a hint** opens a text box. Your note is added to the LLM
+  prompt and the result replaces the message's suggestion. It is never imported
+  without a further click on **Import as suggested**, and it still has to pass
+  the structural checks above.
+- **Ignore** closes the message. The download stays in the queue untouched and
+  is not reported again unless its status messages change.
+
+Every click re-reads the queue first, so acting on an old message is safe. If
+the download is already gone, the message just says so. When a flagged
+download leaves the queue some other way, the next cycle closes its message
+with "no longer stuck in the queue".
+
+Buttons work in either mode: a click is your decision, so it acts even when
+`MODE=dry-run`.
+
+Auto-imports (and dry-run "would import"s) are listed in one summary message
+per cycle, with no buttons.
+
 ## Modes
 
 `MODE=dry-run` (the default in compose) runs the full pipeline and reports
@@ -52,29 +91,37 @@ once the audit log looks right.
 - Each item is reported **once per outcome**. A flagged item stays quiet until
   its status messages change, and the LLM is not asked about it again. An
   item that leaves the queue is forgotten, so a re-grab gets reported fresh.
-- `/docker-data/arr-triage/audit.jsonl` gets one line per decision: the
-  messages, the action, the source (rule/llm), the confidence, the reason and
-  the files.
-- `/docker-data/arr-triage/state.json` is the dedup state. Delete it to get
-  everything reported again.
+- `/docker-data/arr-triage/audit.jsonl` gets one line per decision and per
+  click (`"action": "user:..."`), with the reason, source, confidence and files.
+- `/docker-data/arr-triage/state.json` holds what was reported and each open
+  item's message, suggestion and history. Delete it to get everything reported
+  again. Older posts' buttons then answer "already closed".
 - Logs go to Loki like every other container (`{container="arr-triage"}`).
 
 ## Setup
 
-Before the first deploy, create the 1Password item `docker/arr-triage` with a
-field `DISCORD_WEBHOOK_URL`. `op run` refuses to start the stack while the
-reference is missing. The arr keys reuse `docker/recyclarr`.
+1. In the Discord Developer Portal, create an application. On its **Bot** tab,
+   reset and copy the token. Leave the privileged gateway intents off; none
+   are needed.
+2. Under **OAuth2 → URL Generator**, pick scope `bot` and the permissions View
+   Channels, Send Messages, Embed Links and Read Message History. Open the
+   URL to add the bot to the server, and check that it can see the channel.
+3. Put the token in 1Password `docker/arr-triage`, field `DISCORD_BOT_TOKEN`.
+   `op run` refuses to start the stack while the reference is missing. The arr
+   keys reuse `docker/recyclarr`.
+4. Set `DISCORD_CHANNEL_ID` and `DISCORD_OWNER_ID` in the compose file (Discord
+   Developer Mode → right-click → Copy ID).
 
-To run one cycle by hand:
+To run one cycle by hand, without Discord, logging what it finds (note that it
+shares state.json with the bot, so what it reports won't be posted):
 
 ```bash
-ssh docker01 'docker exec arr-triage python -u /app/triage.py --once'
+ssh docker01 'docker exec arr-triage python -u /app/triage.py'
 ```
 
 ## Not handled (yet)
 
 - Queue items with no series/movie at all ("Unknown Series"). These are
   flagged; picking the series is a bigger decision than this worker makes.
-- Removing or blocklisting downloads. Flags only; you remove them.
-- Phase 2: hand flagged items to a Hermes `media` profile instead of only
-  posting them.
+- Phase 2: a "Hand to Hermes" button that posts the item to the Hermes
+  kanban board, for the cases above.

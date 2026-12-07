@@ -1,3 +1,6 @@
 FROM python:3.15-alpine
-COPY triage.py /app/triage.py
-CMD ["python", "-u", "/app/triage.py"]
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
+COPY triage.py bot.py /app/
+WORKDIR /app
+CMD ["python", "-u", "bot.py"]
