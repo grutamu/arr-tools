@@ -1,0 +1,33 @@
+services:
+  arr-triage:
+    build: .
+    container_name: arr-triage
+    restart: unless-stopped
+    volumes:
+      # state.json (what has already been reported) and audit.jsonl (every decision)
+      - /docker-data/arr-triage:/data
+      - /etc/localtime:/etc/localtime:ro
+    environment:
+      # dry-run reports what it would import and touches nothing. Flip to act
+      # once a week or so of the audit log looks right.
+      - MODE=dry-run
+      - INTERVAL_SECONDS=1800
+      - CONFIDENCE_MIN=0.85
+      - SONARR_URL=http://sonarr:8989
+      - SONARR_API_KEY=${SONARR_API_KEY}
+      - RADARR_URL=http://radarr:7878
+      - RADARR_API_KEY=${RADARR_API_KEY}
+      - RADARR_4K_URL=http://radarr-4k:7878
+      - RADARR_4K_API_KEY=${RADARR_4K_API_KEY}
+      # llama.cpp ignores the model name and serves whatever is loaded. When
+      # gpu-host is booted into Windows the rules still run and LLM cases wait.
+      - LLM_URL=http://gpu-host.calzone.zone:8090/v1
+      - DISCORD_WEBHOOK_URL=${DISCORD_WEBHOOK_URL}
+    # Reaches the arrs by container name on proxy; it serves nothing itself, so
+    # no Traefik labels.
+    networks:
+      - proxy
+
+networks:
+  proxy:
+    external: true
