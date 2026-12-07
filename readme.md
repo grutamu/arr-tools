@@ -1,3 +1,20 @@
+# arr-tools
+
+Helpers for the Sonarr/Radarr stack in
+[homelab-docker](https://github.com/grutamu/homelab-docker), shipped as one
+container: `ghcr.io/grutamu/arr-tools`. Today that is **arr-triage**.
+
+## Releasing
+
+```bash
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+The Release workflow runs the tests, pushes `ghcr.io/grutamu/arr-tools:0.2.0`
+(plus `:0.2` and `:latest`) and creates a GitHub release. The `arr-tools`
+service in homelab-docker's `mediaserver/docker-compose.yaml` pins the version
+tag; Renovate opens the bump PR there, and merging it deploys.
+
 # arr-triage
 
 Clears Sonarr/Radarr downloads that finished but are stuck waiting for a
@@ -18,9 +35,8 @@ import = POST /api/v3/command {"name": "ManualImport"}, so history, renaming and
 ```
 triage.py        deciding, importing, state; no Discord code, stdlib only
 bot.py           Discord bot: the 30-minute timer, posts, buttons
-test_triage.py   python3 -m unittest test_triage   (from this directory)
+test_triage.py   python3 -m unittest test_triage
 requirements.txt discord.py, pinned
-.env.tpl         arr keys (shared with recyclarr) + the bot token
 ```
 
 ## What gets decided how
@@ -91,12 +107,12 @@ once the audit log looks right.
 - Each item is reported **once per outcome**. A flagged item stays quiet until
   its status messages change, and the LLM is not asked about it again. An
   item that leaves the queue is forgotten, so a re-grab gets reported fresh.
-- `/docker-data/arr-triage/audit.jsonl` gets one line per decision and per
+- `/docker-data/arr-tools/audit.jsonl` gets one line per decision and per
   click (`"action": "user:..."`), with the reason, source, confidence and files.
-- `/docker-data/arr-triage/state.json` holds what was reported and each open
+- `/docker-data/arr-tools/state.json` holds what was reported and each open
   item's message, suggestion and history. Delete it to get everything reported
   again. Older posts' buttons then answer "already closed".
-- Logs go to Loki like every other container (`{container="arr-triage"}`).
+- Logs go to Loki like every other container (`{container="arr-tools"}`).
 
 ## Setup
 
@@ -106,17 +122,18 @@ once the audit log looks right.
 2. Under **OAuth2 → URL Generator**, pick scope `bot` and the permissions View
    Channels, Send Messages, Embed Links and Read Message History. Open the
    URL to add the bot to the server, and check that it can see the channel.
-3. Put the token in 1Password `docker/arr-triage`, field `DISCORD_BOT_TOKEN`.
-   `op run` refuses to start the stack while the reference is missing. The arr
-   keys reuse `docker/recyclarr`.
-4. Set `DISCORD_CHANNEL_ID` and `DISCORD_OWNER_ID` in the compose file (Discord
-   Developer Mode → right-click → Copy ID).
+3. Put the token in 1Password `docker/arr-tools`, field `DISCORD_BOT_TOKEN`.
+   It reaches the container through `mediaserver/.env.tpl` in homelab-docker,
+   and `op run` refuses to start the whole mediaserver stack while the
+   reference is missing. The arr keys reuse `docker/recyclarr`.
+4. Set `DISCORD_CHANNEL_ID` and `DISCORD_OWNER_ID` on the `arr-tools` service
+   (Discord Developer Mode → right-click → Copy ID).
 
 To run one cycle by hand, without Discord, logging what it finds (note that it
 shares state.json with the bot, so what it reports won't be posted):
 
 ```bash
-ssh docker01 'docker exec arr-triage python -u /app/triage.py'
+ssh docker01 'docker exec arr-tools python -u /app/triage.py'
 ```
 
 ## Not handled (yet)

@@ -1,0 +1,17 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Same base image as the Dockerfile, so tests run on the Python that ships.
+      - name: Unit tests
+        run: >
+          docker run --rm -v "$PWD:/src" -w /src python:3.15-alpine
+          sh -c "pip install -q -r requirements.txt && python -m unittest -v"
