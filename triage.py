@@ -746,6 +746,7 @@ def suggestion_still_valid(item: dict, candidates: list[dict]) -> bool:
 def load_config() -> Config:
     instances = []
     for name, kind, env in (("sonarr", "sonarr", "SONARR"),
+                            ("sonarr-anime", "sonarr", "SONARR_ANIME"),
                             ("radarr", "radarr", "RADARR"),
                             ("radarr-4k", "radarr", "RADARR_4K")):
         url = os.environ.get(f"{env}_URL")
