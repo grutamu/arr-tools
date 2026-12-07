@@ -10,7 +10,7 @@ services:
     environment:
       # dry-run reports what it would import and touches nothing. Flip to act
       # once a week or so of the audit log looks right.
-      - MODE=dry-run
+      - MODE=act
       - INTERVAL_SECONDS=1800
       - CONFIDENCE_MIN=0.85
       - SONARR_URL=http://sonarr:8989
